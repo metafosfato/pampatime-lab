@@ -6,6 +6,16 @@ Uma demonstração independente de gestão de horários acadêmicos. Experimente
 
 O laboratório foi inspirado nos problemas de engenharia de software encontrados no projeto acadêmico colaborativo PampaTime. O código demonstrativo foi construído separadamente, com dados, identidade visual e credenciais fictícios.
 
+## Visão da interface
+
+**1. Simulação MCP e detecção determinística de conflito (`Grade oficial v1`):** o cliente MCP registra três propostas; o back-end bloqueia automaticamente o conflito de sala e exige autenticação do revisor antes de publicar qualquer mudança.
+
+![Grade oficial v1 e painel de revisão MCP destacando proposta bloqueada por conflito de sala](docs/imagens/demo-conflito-mcp.png)
+
+**2. Aprovação seletiva pelo revisor e trilha de auditoria (`Grade oficial v2`):** após a entrada do revisor, somente as propostas válidas escolhidas são aplicadas atomicamente, atualizando a versão da grade e o histórico de atividade.
+
+![Grade oficial v2 atualizada após aprovação seletiva do revisor com histórico de atividade](docs/imagens/demo-aprovacao-revisor.png)
+
 ## Experimente a demo
 
 1. Consulte a grade oficial do período fictício 2027/1.
