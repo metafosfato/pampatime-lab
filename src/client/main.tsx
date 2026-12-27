@@ -11,6 +11,12 @@ const hours = Array.from({ length: 10 }, (_, index) => 8 + index);
 const shortId = (id: string) => id.slice(0, 8);
 const sessionText = { OPEN: 'Em elaboração', READY: 'Aguardando revisão', MERGED: 'Aplicada', DISCARDED: 'Descartada' };
 
+class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly retryAfter?: number) {
+    super(message);
+  }
+}
+
 async function api<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api${path}`, {
     ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
@@ -18,8 +24,12 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
   });
   const payload = await response.json();
   if (!response.ok) {
-    if (Array.isArray(payload.error?.details) && payload.error.details[0]?.message) throw new Error(`${payload.error.message} ${payload.error.details[0].message}`);
-    throw new Error(payload.error?.message ?? 'Não foi possível concluir a operação.');
+    const retryHeader = Number.parseInt(response.headers.get('retry-after') ?? '', 10);
+    const retryAfter = Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : undefined;
+    if (Array.isArray(payload.error?.details) && payload.error.details[0]?.message) {
+      throw new ApiError(`${payload.error.message} ${payload.error.details[0].message}`, response.status, retryAfter);
+    }
+    throw new ApiError(payload.error?.message ?? 'Não foi possível concluir a operação.', response.status, retryAfter);
   }
   return payload as T;
 }
@@ -100,14 +110,26 @@ function LoginDialog({ onClose, onLogin }: { onClose: () => void; onLogin: () =>
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [waitSeconds, setWaitSeconds] = useState(0);
   useEffect(() => { const listener = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); }; window.addEventListener('keydown', listener); return () => window.removeEventListener('keydown', listener); }, [onClose]);
+  useEffect(() => {
+    if (waitSeconds <= 0) return;
+    const handle = setTimeout(() => setWaitSeconds(current => Math.max(0, current - 1)), 1000);
+    return () => clearTimeout(handle);
+  }, [waitSeconds]);
   async function submit(event: FormEvent) {
-    event.preventDefault(); setBusy(true); setError('');
+    event.preventDefault();
+    if (waitSeconds > 0) return;
+    setBusy(true); setError('');
     try { await api('/reviewer/login', { code }); onLogin(); }
-    catch (err) { setError(err instanceof Error ? err.message : 'Falha na autenticação.'); }
+    catch (err) {
+      if (err instanceof ApiError && err.status === 429 && err.retryAfter) setWaitSeconds(err.retryAfter);
+      setError(err instanceof Error ? err.message : 'Falha na autenticação.');
+    }
     finally { setBusy(false); }
   }
-  return <div className="modal-backdrop" onClick={onClose}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="login-title" onClick={event => event.stopPropagation()}><div className="modal-header"><div className="empty-icon"><ShieldCheck size={24}/></div><button className="icon-button" aria-label="Fechar entrada" onClick={onClose}><X size={20}/></button></div><h2 id="login-title">Entrar como revisor</h2><p>Aprovações são autorizadas com a credencial de revisão impressa no terminal do servidor. O token MCP permite somente consultar e propor.</p><form onSubmit={submit}><label htmlFor="review-code">Código do revisor</label><input id="review-code" type="password" autoFocus autoComplete="current-password" value={code} onChange={event => setCode(event.target.value)} required placeholder="Código do terminal" />{error && <p className="form-error" role="alert">{error}</p>}<button className="primary-button wide" disabled={busy}>{busy ? 'Validando…' : 'Entrar'}</button></form></section></div>;
+  const errorText = waitSeconds > 0 ? `Muitas tentativas de entrada. Aguarde ${waitSeconds}s para tentar novamente.` : error;
+  return <div className="modal-backdrop" onClick={onClose}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="login-title" onClick={event => event.stopPropagation()}><div className="modal-header"><div className="empty-icon"><ShieldCheck size={24}/></div><button className="icon-button" aria-label="Fechar entrada" onClick={onClose}><X size={20}/></button></div><h2 id="login-title">Entrar como revisor</h2><p>Aprovações são autorizadas com a credencial de revisão impressa no terminal do servidor. O token MCP permite somente consultar e propor.</p><form onSubmit={submit}><label htmlFor="review-code">Código do revisor</label><input id="review-code" type="password" autoFocus autoComplete="current-password" value={code} onChange={event => setCode(event.target.value)} required placeholder="Código do terminal" />{errorText && <p className="form-error" role="alert">{errorText}</p>}<button className="primary-button wide" disabled={busy || waitSeconds > 0}>{busy ? 'Validando…' : waitSeconds > 0 ? `Aguarde ${waitSeconds}s` : 'Entrar'}</button></form></section></div>;
 }
 
 function App() {

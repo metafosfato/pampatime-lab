@@ -63,3 +63,53 @@ test('real MCP HTTP client proposes; only authenticated reviewer can merge; conf
     store.close();
   }
 });
+
+test('reviewer login enforces sliding-window rate limit with 429 and Retry-After, then recovers after window', async () => {
+  let clock = 100_000;
+  const store = new ScheduleStore();
+  const server = createApp({
+    store,
+    agentToken,
+    reviewerCode,
+    loginRateLimit: { maxFailures: 5, windowMs: 60_000, now: () => clock },
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const login = (code: string) => fetch(base + '/api/reviewer/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+  try {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const failed = await login(`wrong-code-${attempt}`);
+      assert.equal(failed.status, 401);
+      clock += 1_000;
+    }
+
+    // Even the valid code is blocked while rate-limited
+    const blocked = await login(reviewerCode);
+    assert.equal(blocked.status, 429);
+    const retryAfter = Number.parseInt(blocked.headers.get('retry-after') ?? '', 10);
+    assert.equal(retryAfter, 55);
+    const blockedBody = await blocked.json() as { error: { code: string; details: { retryAfterSeconds: number } } };
+    assert.equal(blockedBody.error.code, 'RATE_LIMITED');
+    assert.equal(blockedBody.error.details.retryAfterSeconds, 55);
+
+    // Once the oldest failure leaves the window, valid login succeeds and clears the counter
+    clock += 55_000;
+    const recovered = await login(reviewerCode);
+    assert.equal(recovered.status, 200);
+    assert.equal((await recovered.json() as { reviewer: boolean }).reviewer, true);
+
+    // Counter reset verified: another 5 invalid attempts return 401 before blocking again
+    for (let attempt = 0; attempt < 5; attempt++) {
+      assert.equal((await login(`wrong-again-${attempt}`)).status, 401);
+    }
+    assert.equal((await login('wrong-sixth')).status, 429);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(done => server.close(() => done()));
+    store.close();
+  }
+});

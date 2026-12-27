@@ -84,7 +84,7 @@ npm run typecheck
 npm run build
 ```
 
-Os dez testes verificam conflitos de sala/docente/turma, horários adjacentes, idempotência, controle de versão, aprovação parcial, consistência transacional, persistência local e o transporte MCP HTTP. A suíte também verifica que a credencial do agente não autoriza a publicação da grade.
+Os treze testes verificam conflitos de sala/docente/turma, horários adjacentes, idempotência, controle de versão, aprovação parcial, consistência transacional, persistência local, o transporte MCP HTTP e o limite de taxa (`429` + `Retry-After`) no login do revisor. A suíte também verifica que a credencial do agente não autoriza a publicação da grade.
 
 ## Estudo de caso
 
