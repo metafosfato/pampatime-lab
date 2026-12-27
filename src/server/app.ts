@@ -5,18 +5,20 @@ import { z } from 'zod';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { decisionSchema } from '../shared.js';
 import { createMcpServer, simulateAgent } from './mcp.js';
+import { LoginRateLimiter, type LoginRateLimitOptions } from './rate-limit.js';
 import { DomainError, ScheduleStore } from './store.js';
 
-export type AppOptions = { store: ScheduleStore; agentToken: string; reviewerCode: string; staticDir?: string };
+export type AppOptions = { store: ScheduleStore; agentToken: string; reviewerCode: string; staticDir?: string; loginRateLimit?: LoginRateLimitOptions };
 const cookieName = 'pampa_reviewer';
 const safeEqual = (left: string, right: string) => Buffer.byteLength(left) === Buffer.byteLength(right) && timingSafeEqual(Buffer.from(left), Buffer.from(right));
 const cookie = (request: Request, name: string) => request.headers.cookie?.split(';').map(part => part.trim()).find(part => part.startsWith(`${name}=`))?.slice(name.length + 1) ?? '';
 
-export function createApp({ store, agentToken, reviewerCode, staticDir = resolve('dist/client') }: AppOptions) {
+export function createApp({ store, agentToken, reviewerCode, staticDir = resolve('dist/client'), loginRateLimit }: AppOptions) {
   if (agentToken.length < 12 || reviewerCode.length < 12 || safeEqual(agentToken, reviewerCode)) throw new Error('Configure credenciais distintas de pelo menos 12 caracteres.');
   const app = express();
   app.disable('x-powered-by');
   let reviewSession = randomBytes(32).toString('hex');
+  const loginLimiter = new LoginRateLimiter(loginRateLimit);
   app.use(express.json({ limit: '32kb' }));
   app.use((_req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer'); next(); });
 
@@ -36,8 +38,25 @@ export function createApp({ store, agentToken, reviewerCode, staticDir = resolve
   app.get('/api/workspace', (req, res) => res.json(store.workspace(isReviewer(req))));
   app.get('/api/health', (_req, res) => res.json({ status: 'ok', mode: 'synthetic-local' }));
   app.post('/api/reviewer/login', checkOrigin, (req, res) => {
+    const clientKey = req.socket.remoteAddress ?? 'local';
+    const rate = loginLimiter.check(clientKey);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      res.status(429).json({
+        error: {
+          code: 'RATE_LIMITED',
+          message: `Muitas tentativas de entrada. Aguarde ${rate.retryAfterSeconds}s para tentar novamente.`,
+          details: { retryAfterSeconds: rate.retryAfterSeconds },
+        },
+      });
+      return;
+    }
     const { code } = z.object({ code: z.string().max(128) }).parse(req.body);
-    if (!safeEqual(code, reviewerCode)) throw new DomainError('INVALID_CODE', 'Código de revisão inválido.', 401);
+    if (!safeEqual(code, reviewerCode)) {
+      loginLimiter.recordFailure(clientKey);
+      throw new DomainError('INVALID_CODE', 'Código de revisão inválido.', 401);
+    }
+    loginLimiter.reset(clientKey);
     res.cookie(cookieName, reviewSession, { httpOnly: true, sameSite: 'strict', path: '/', maxAge: 8 * 60 * 60 * 1000 });
     res.json({ reviewer: true });
   });

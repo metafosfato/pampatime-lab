@@ -72,4 +72,4 @@ Tanto `consultar_sessao` quanto `finalizar_sessao` recebem `{"sessionId": "ID_RE
 | `MERGED` | Seleção válida publicada em transação, auditada; demais propostas rejeitadas |
 | `DISCARDED` | Encerrada sem publicar |
 
-O revisor usa a interface web para chamar as rotas de aprovação. O token MCP não é reconhecido como sessão de revisor. A aprovação exige a revisão esperada e uma seleção não vazia de IDs de propostas. Versões desatualizadas e conflitos retornam HTTP 409; entrada inválida retorna 400 e falta de autenticação retorna 401.
+O revisor usa a interface web para chamar as rotas de aprovação. O token MCP não é reconhecido como sessão de revisor. A aprovação exige a revisão esperada e uma seleção não vazia de IDs de propostas. Versões desatualizadas e conflitos retornam HTTP 409; entrada inválida retorna 400; falta de autenticação retorna 401; e excesso de tentativas inválidas em `POST /api/reviewer/login` (5 falhas em janela deslizante de 60s por endereço de origem) retorna HTTP 429 (`RATE_LIMITED`) com cabeçalho `Retry-After`.
